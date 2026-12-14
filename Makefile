@@ -1,8 +1,9 @@
 ARCHS = armv7
 TARGET = iphone:clang:9.3:7.0
 
-export SYSROOT = $(THEOS)/sdks/iPhoneOS7.0.sdk
-export TARGET_SYSROOT = $(THEOS)/sdks/iPhoneOS7.0.sdk
+SDK_PATH := $(firstword $(wildcard $(THEOS)/sdks/iPhoneOS*.sdk))
+export SYSROOT = $(SDK_PATH)
+export TARGET_SYSROOT = $(SDK_PATH)
 export IPHONEOS_DEPLOYMENT_TARGET = 7.0
 export TARGET_IPHONEOS_DEPLOYMENT_VERSION = 7.0
 export THEOS_PLATFORM_SDK_ROOT = $(THEOS)/sdks

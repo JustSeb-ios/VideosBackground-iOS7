@@ -32,8 +32,7 @@ jobs:
         run: |
           set -euxo pipefail
           mkdir -p "$GITHUB_WORKSPACE/theos/sdks"
-          # Find any iPhoneOS sdk in the sdks repo (layout varies).
-          SDK_PATH=$(find "$GITHUB_WORKSPACE/theos-sdks" -maxdepth 3 -type d -name 'iPhoneOS7*.sdk' -o -type d -name 'iPhoneOS8*.sdk' -o -type d -name 'iPhoneOS9*.sdk' | head -n1 || true)
+          SDK_PATH=$(find "$GITHUB_WORKSPACE/theos-sdks" -maxdepth 3 -type d -name 'iPhoneOS9*.sdk' -o -type d -name 'iPhoneOS7*.sdk' -o -type d -name 'iPhoneOS8*.sdk' | head -n1 || true)
           if [ -z "$SDK_PATH" ]; then
             SDK_PATH=$(find "$GITHUB_WORKSPACE/theos-sdks" -maxdepth 3 -type d -name 'iPhoneOS*.sdk' | head -n1 || true)
           fi
@@ -80,24 +79,17 @@ jobs:
           fi
 
           mkdir -p "$GITHUB_WORKSPACE/theos/bin"
-          cat > "$GITHUB_WORKSPACE/theos/bin/ld-wrapper" <<WRAP
+          cat > "$GITHUB_WORKSPACE/theos/bin/ld-wrapper" <<'WRAP'
           #!/usr/bin/env bash
-          exec clang -target armv7-apple-ios7.0 -mios-version-min=7.0 -isysroot $SDK_REAL -Wl,-no_compact_unwind -L$SDK_REAL/usr/lib -L$SDK_REAL/usr/lib/armv7 "\$@" -lgcc_s.1 -lc++abi
+          exec clang -target armv7-apple-ios7.0 -mios-version-min=7.0 -isysroot "$SDK_REAL_PLACEHOLDER" -Wl,-no_compact_unwind -L"$SDK_REAL_PLACEHOLDER/usr/lib" -L"$SDK_REAL_PLACEHOLDER/usr/lib/armv7" "$@" -lgcc_s.1 -lc++abi
           WRAP
+          # bake SDK path (script has no runtime var)
+          sed -i "s#\$SDK_REAL_PLACEHOLDER#$SDK_REAL#g" "$GITHUB_WORKSPACE/theos/bin/ld-wrapper"
           chmod +x "$GITHUB_WORKSPACE/theos/bin/ld-wrapper"
 
           # Armv7 linker stubs.
           mkdir -p "$GITHUB_WORKSPACE/theos/lib/armv7"
-          cat > "$GITHUB_WORKSPACE/theos/lib/armv7/liblaunch.tbd" <<'TBD'
----
-archs:           [ armv7, armv7s ]
-platform:        ios
-install-name:    /usr/lib/system/liblaunch.dylib
-exports:
-  - archs:           [ armv7, armv7s ]
-    symbols:         [ _launch_activate_socket ]
-...
-TBD
+          printf '%s\n' '---' 'archs:           [ armv7, armv7s ]' 'platform:        ios' 'install-name:    /usr/lib/system/liblaunch.dylib' 'exports:' '  - archs:           [ armv7, armv7s ]' '    symbols:         [ _launch_activate_socket ]' '...' > "$GITHUB_WORKSPACE/theos/lib/armv7/liblaunch.tbd"
 
       - name: Build package
         env:
