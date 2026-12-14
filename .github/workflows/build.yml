@@ -31,21 +31,16 @@ jobs:
       - name: Select iOS 7/8 SDK
         run: |
           set -euxo pipefail
-          SDK_DIR=""
-          for d in "$GITHUB_WORKSPACE/theos-sdks"/*; do
-            if [ -d "$d" ] && ls "$d"/*.sdk >/dev/null 2>&1; then
-              SDK_DIR="$d"
-              break
-            fi
-          done
-          if [ -z "$SDK_DIR" ]; then
-            echo "No SDK bundle found" >&2
-            exit 1
-          fi
           mkdir -p "$GITHUB_WORKSPACE/theos/sdks"
-          SDK_PATH=$(ls -1d "$SDK_DIR"/iPhoneOS7*.sdk "$SDK_DIR"/iPhoneOS8*.sdk "$SDK_DIR"/iPhoneOS9*.sdk 2>/dev/null | head -n1 || true)
+          # Find any iPhoneOS sdk in the sdks repo (layout varies).
+          SDK_PATH=$(find "$GITHUB_WORKSPACE/theos-sdks" -maxdepth 3 -type d -name 'iPhoneOS7*.sdk' -o -type d -name 'iPhoneOS8*.sdk' -o -type d -name 'iPhoneOS9*.sdk' | head -n1 || true)
           if [ -z "$SDK_PATH" ]; then
-            SDK_PATH=$(ls -1d "$SDK_DIR"/iPhoneOS*.sdk | head -n1)
+            SDK_PATH=$(find "$GITHUB_WORKSPACE/theos-sdks" -maxdepth 3 -type d -name 'iPhoneOS*.sdk' | head -n1 || true)
+          fi
+          if [ -z "$SDK_PATH" ]; then
+            echo "No SDK found" >&2
+            find "$GITHUB_WORKSPACE/theos-sdks" -maxdepth 2 -type d | sort
+            exit 1
           fi
           echo "Using SDK: $SDK_PATH"
           ln -s "$SDK_PATH" "$GITHUB_WORKSPACE/theos/sdks/$(basename "$SDK_PATH")"
@@ -119,5 +114,3 @@ TBD
           name: VideosBackground-deb
           path: packages/*.deb
           if-no-files-found: error
-
-
