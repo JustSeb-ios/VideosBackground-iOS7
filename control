@@ -6,5 +6,6 @@ Description: ES: Sigue reproduciendo videos de la app Videos en segundo plano (p
 Maintainer: Sebastian <Sebas@users.noreply.github.com>
 Author: Sebastian <Sebas@users.noreply.github.com>
 Section: Tweaks
-Version: 1.0.0
+Version: 1.0.1
 Depiction: https://github.com/JustSeb-ios/VideosBackground-iOS7
+
