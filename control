@@ -1,0 +1,10 @@
+﻿Package: com.sebas.videosbg
+Name: VideosBackground
+Depends: mobilesubstrate, firmware (>= 7.0)
+Architecture: iphoneos-arm
+Description: ES: Sigue reproduciendo videos de la app Videos en segundo plano (pantalla apagada). EN: Keeps Videos app videos playing in background (screen off).
+Maintainer: Sebastian <Sebas@users.noreply.github.com>
+Author: Sebastian <Sebas@users.noreply.github.com>
+Section: Tweaks
+Version: 1.0.0
+Depiction: https://github.com/JustSeb-ios/VideosBackground-iOS7

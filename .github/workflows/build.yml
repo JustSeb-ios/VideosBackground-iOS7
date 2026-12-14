@@ -1,0 +1,123 @@
+﻿name: Build tweak
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo dpkg --add-architecture i386 || true
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential clang lld git curl unzip rsync file perl python3 \
+            libclang-dev libz3-dev zlib1g-dev libtinfo6
+
+      - name: Install Theos
+        run: |
+          set -euxo pipefail
+          git clone --depth=1 https://github.com/theos/theos.git "$GITHUB_WORKSPACE/theos"
+          git clone --depth=1 https://github.com/theos/headers.git "$GITHUB_WORKSPACE/theos/include/iphone" || true
+          git clone --depth=1 https://github.com/theos/sdks.git "$GITHUB_WORKSPACE/theos-sdks"
+
+      - name: Select iOS 7/8 SDK
+        run: |
+          set -euxo pipefail
+          SDK_DIR=""
+          for d in "$GITHUB_WORKSPACE/theos-sdks"/*; do
+            if [ -d "$d" ] && ls "$d"/*.sdk >/dev/null 2>&1; then
+              SDK_DIR="$d"
+              break
+            fi
+          done
+          if [ -z "$SDK_DIR" ]; then
+            echo "No SDK bundle found" >&2
+            exit 1
+          fi
+          mkdir -p "$GITHUB_WORKSPACE/theos/sdks"
+          SDK_PATH=$(ls -1d "$SDK_DIR"/iPhoneOS7*.sdk "$SDK_DIR"/iPhoneOS8*.sdk "$SDK_DIR"/iPhoneOS9*.sdk 2>/dev/null | head -n1 || true)
+          if [ -z "$SDK_PATH" ]; then
+            SDK_PATH=$(ls -1d "$SDK_DIR"/iPhoneOS*.sdk | head -n1)
+          fi
+          echo "Using SDK: $SDK_PATH"
+          ln -s "$SDK_PATH" "$GITHUB_WORKSPACE/theos/sdks/$(basename "$SDK_PATH")"
+
+          # Fake libgcc_s for clang/iOS 7 linking.
+          cat > /tmp/empty.c <<'C'
+          void __theos_empty_stub(void) {}
+          C
+          SDK_REAL="$SDK_PATH"
+          for ARCH in armv7 armv7s; do
+            SYSROOT="$SDK_REAL/usr/lib/$ARCH"
+            mkdir -p "$SYSROOT"
+            clang -target ${ARCH}-apple-ios7.0 -isysroot "$SDK_REAL" -c /tmp/empty.c -o /tmp/empty-${ARCH}.o
+            /usr/bin/ar rcs "$SYSROOT/libgcc_s.1.tbd" /tmp/empty-${ARCH}.o
+          done
+
+          # Inject the shim into common link flags.
+          COMMON="$GITHUB_WORKSPACE/theos/makefiles/targets/_common/darwin_tail.mk"
+          if [ -f "$COMMON" ]; then
+            echo 'LDFLAGS += -lgcc_s.1 -lc++abi' >> "$COMMON"
+            echo 'TARGET_LDFLAGS += -lgcc_s.1 -lc++abi' >> "$COMMON"
+            echo 'THEOS_LDFLAGS += -lgcc_s.1 -lc++abi' >> "$COMMON"
+            echo 'internal-$$(THEOS_CURRENT_INSTANCE)-LDFLAGS += -lgcc_s.1 -lc++abi' >> "$COMMON"
+            echo "_THEOS_TARGET_LDFLAGS += -Wl,-no_compact_unwind -isysroot $$(_THEOS_TARGET_SYSROOT) -L$${SDK_REAL}/usr/lib" >> "$COMMON"
+            echo "_THEOS_INTERNAL_LDFLAGS += -lgcc_s.1 -lc++abi" >> "$COMMON"
+            tail -n 60 "$COMMON"
+          else
+            echo "darwin_tail.mk not found" >&2
+            find "$GITHUB_WORKSPACE/theos/makefiles/targets" -maxdepth 4 -type f | sort
+            exit 1
+          fi
+
+          RULES="$GITHUB_WORKSPACE/theos/makefiles/rules.mk"
+          if [ -f "$RULES" ]; then
+            sed -i 's#$(or $(link-with),$(CC.xcrun))#$(THEOS)/bin/ld-wrapper#g' "$RULES"
+            grep -n "ld-wrapper" "$RULES" || true
+          fi
+
+          mkdir -p "$GITHUB_WORKSPACE/theos/bin"
+          cat > "$GITHUB_WORKSPACE/theos/bin/ld-wrapper" <<WRAP
+          #!/usr/bin/env bash
+          exec clang -target armv7-apple-ios7.0 -mios-version-min=7.0 -isysroot $SDK_REAL -Wl,-no_compact_unwind -L$SDK_REAL/usr/lib -L$SDK_REAL/usr/lib/armv7 "\$@" -lgcc_s.1 -lc++abi
+          WRAP
+          chmod +x "$GITHUB_WORKSPACE/theos/bin/ld-wrapper"
+
+          # Armv7 linker stubs.
+          mkdir -p "$GITHUB_WORKSPACE/theos/lib/armv7"
+          cat > "$GITHUB_WORKSPACE/theos/lib/armv7/liblaunch.tbd" <<'TBD'
+---
+archs:           [ armv7, armv7s ]
+platform:        ios
+install-name:    /usr/lib/system/liblaunch.dylib
+exports:
+  - archs:           [ armv7, armv7s ]
+    symbols:         [ _launch_activate_socket ]
+...
+TBD
+
+      - name: Build package
+        env:
+          THEOS: ${{ github.workspace }}/theos
+        run: |
+          set -euxo pipefail
+          export THEOS_PACKAGE_SCHEME=
+          make clean || true
+          make package FINALPACKAGE=1 USE_MODULES=0
+
+      - name: Upload DEB
+        uses: actions/upload-artifact@v4
+        with:
+          name: VideosBackground-deb
+          path: packages/*.deb
+          if-no-files-found: error
+
+
