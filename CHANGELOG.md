@@ -1,9 +1,5 @@
 # Changelog
 
-## 1.0.1
-- ES: Fix para que intente seguir sonando al apagar pantalla/ir a segundo plano (mejor manejo de pausa y sesión de audio).
-- EN: Fix to better keep audio going on screen lock/background (better pause handling and audio session).
-
-## 1.0.0
-- ES: Primer release. Mantiene el audio de videos de la app Videos en segundo plano.
-- EN: First release. Keeps Videos app video audio playing in the background.
+## 0.0.1-alpha1 (private)
+- ES: intento de fix para iOS 7/Videos: no bloquear pause (se usa en lockscreen), reanudar tras pausa en background y rearmar keep-alive desde notificaciones de app.
+- EN: fix attempt for iOS 7/Videos: don't block pause (lock screen uses it), resume after background pause, and re-arm keep-alive from app notifications.

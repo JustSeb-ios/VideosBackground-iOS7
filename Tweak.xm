@@ -9,6 +9,7 @@
 
 static BOOL gKeepPlayingInBackground = NO;
 static BOOL gWasPlaying = NO;
+static __weak MPAVController *gController = nil;
 static UIBackgroundTaskIdentifier gBGTask = UIBackgroundTaskInvalid;
 
 static void VBActivateAudioSession(void) {
@@ -48,25 +49,52 @@ static BOOL VBAppIsActive(void) {
 }
 
 static void VBResumeIfNeeded(__unsafe_unretained MPAVController *controller) {
-    if (!gKeepPlayingInBackground || !controller) return;
+    MPAVController *c = controller ?: gController;
+    if (!gKeepPlayingInBackground || !c) return;
     if (VBAppIsActive()) return;
     @try {
         VBActivateAudioSession();
-        if (![controller isPlaying]) {
-            [controller play];
+        VBBeginBackgroundTask();
+        if (![c isPlaying]) {
+            [c play];
         }
     } @catch (__unused id e) {}
 }
 
 static void VBScheduleResume(__unsafe_unretained MPAVController *controller) {
-    if (!controller) return;
-    double delays[] = {0.1, 0.35, 0.8, 1.5, 3.0, 5.0};
-    for (int i = 0; i < 6; i++) {
+    MPAVController *c = controller ?: gController;
+    if (!c) return;
+    double delays[] = {0.1, 0.35, 0.8, 1.5, 3.0, 5.0, 8.0};
+    for (int i = 0; i < 7; i++) {
         double d = delays[i];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(d * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            VBResumeIfNeeded(controller);
+            VBResumeIfNeeded(c);
         });
     }
+}
+
+static void VBNotePlayingState(MPAVController *controller, BOOL playing) {
+    if (controller) gController = controller;
+    if (playing) {
+        gWasPlaying = YES;
+        VBActivateAudioSession();
+        if (!VBAppIsActive()) {
+            gKeepPlayingInBackground = YES;
+            VBBeginBackgroundTask();
+        }
+    }
+}
+
+static void VBArmBackgroundKeepAlive(__unsafe_unretained MPAVController *controller) {
+    MPAVController *c = controller ?: gController;
+    if (c) gController = c;
+    if (VBAppIsActive()) return;
+    if (!gWasPlaying) return;
+    gKeepPlayingInBackground = YES;
+    VBActivateAudioSession();
+    VBBeginBackgroundTask();
+    VBResumeIfNeeded(c);
+    VBScheduleResume(c);
 }
 
 /* Make sure Videos declares audio background mode at runtime. */
@@ -102,67 +130,53 @@ static id VBInjectAudioBackgroundMode(id value) {
 
 %hook MPAVController
 
-/* Automatic pauses triggered by background / screen lock. */
 - (void)_pausePlaybackIfNecessary {
-    if (gKeepPlayingInBackground && !VBAppIsActive()) return;
+    if (gKeepPlayingInBackground && !VBAppIsActive()) {
+        VBResumeIfNeeded(self);
+        VBScheduleResume(self);
+        return;
+    }
     %orig;
 }
 
 - (void)_pausePlaybackIfNecessaryIgnoringVideoLayerAttachment:(BOOL)arg1 {
-    if (gKeepPlayingInBackground && !VBAppIsActive()) return;
+    if (gKeepPlayingInBackground && !VBAppIsActive()) {
+        VBResumeIfNeeded(self);
+        VBScheduleResume(self);
+        return;
+    }
     %orig;
 }
 
 - (void)_applicationDidEnterBackgroundNotification:(id)notification {
     BOOL playing = NO;
     @try { playing = [self isPlaying]; } @catch (__unused id e) { playing = gWasPlaying; }
-
-    if (playing || gWasPlaying) {
-        gKeepPlayingInBackground = YES;
-        VBActivateAudioSession();
-        VBBeginBackgroundTask();
-    }
-
+    if (playing) VBNotePlayingState(self, YES);
     %orig;
-
-    if (gKeepPlayingInBackground) {
-        VBActivateAudioSession();
-        VBBeginBackgroundTask();
-        VBResumeIfNeeded(self);
-        VBScheduleResume(self);
+    if (playing || gWasPlaying) {
+        VBArmBackgroundKeepAlive(self);
     }
 }
 
 - (void)_applicationWillResignActiveNotification:(id)notification {
     BOOL playing = NO;
     @try { playing = [self isPlaying]; } @catch (__unused id e) { playing = gWasPlaying; }
-    if (playing || gWasPlaying) {
-        gKeepPlayingInBackground = YES;
-        VBActivateAudioSession();
-        VBBeginBackgroundTask();
-    }
+    if (playing) VBNotePlayingState(self, YES);
     %orig;
+    if (playing || gWasPlaying) {
+        VBArmBackgroundKeepAlive(self);
+    }
 }
 
 - (void)play {
     %orig;
     @try {
-        if ([self isPlaying]) {
-            gWasPlaying = YES;
-            VBActivateAudioSession();
-            if (!VBAppIsActive()) {
-                gKeepPlayingInBackground = YES;
-                VBBeginBackgroundTask();
-            }
-        }
+        VBNotePlayingState(self, [self isPlaying]);
     } @catch (__unused id e) {}
 }
 
-/* If user pauses while app is active, respect it. */
 - (void)pause {
-    UIApplication *app = [UIApplication sharedApplication];
-    BOOL active = (app && app.applicationState == UIApplicationStateActive);
-    if (active) {
+    if (VBAppIsActive()) {
         gKeepPlayingInBackground = NO;
         gWasPlaying = NO;
         VBEndBackgroundTask();
@@ -170,14 +184,11 @@ static id VBInjectAudioBackgroundMode(id value) {
         return;
     }
 
-    /* In background/lock screen: block pause while we're trying to keep audio alive. */
-    if (gKeepPlayingInBackground) {
-        VBResumeIfNeeded(self);
-        VBScheduleResume(self);
-        return;
-    }
-
     %orig;
+
+    if (gKeepPlayingInBackground) {
+        VBScheduleResume(self);
+    }
 }
 
 - (void)_itemPlaybackDidEndNotification:(id)notification {
@@ -207,6 +218,32 @@ static id VBInjectAudioBackgroundMode(id value) {
             gKeepPlayingInBackground = NO;
             gWasPlaying = NO;
             VBEndBackgroundTask();
+        }];
+
+        [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationWillResignActiveNotification
+                                                          object:nil
+                                                           queue:[NSOperationQueue mainQueue]
+                                                      usingBlock:^(__unused NSNotification *note) {
+            if (gWasPlaying && !VBAppIsActive()) {
+                gKeepPlayingInBackground = YES;
+                VBActivateAudioSession();
+                VBBeginBackgroundTask();
+                VBResumeIfNeeded(gController);
+                VBScheduleResume(gController);
+            }
+        }];
+
+        [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidEnterBackgroundNotification
+                                                          object:nil
+                                                           queue:[NSOperationQueue mainQueue]
+                                                      usingBlock:^(__unused NSNotification *note) {
+            if (gWasPlaying) {
+                gKeepPlayingInBackground = YES;
+                VBActivateAudioSession();
+                VBBeginBackgroundTask();
+                VBResumeIfNeeded(gController);
+                VBScheduleResume(gController);
+            }
         }];
     }
 }
