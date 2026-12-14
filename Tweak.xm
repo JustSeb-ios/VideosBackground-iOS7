@@ -69,7 +69,7 @@ static void VBResumeIfNeeded(MPAVController *controller) {
 
 %hook MPAVController
 
-/* These are the automatic pauses iOS triggers on background / screen lock. */
+/* Automatic pauses triggered by background / screen lock. */
 - (void)_pausePlaybackIfNecessary {
     if (gKeepPlayingInBackground) return;
     %orig;
@@ -110,21 +110,14 @@ static void VBResumeIfNeeded(MPAVController *controller) {
 - (void)play {
     %orig;
     @try {
-        if ([self isPlaying]) {
-            VBActivateAudioSession();
-        }
+        if ([self isPlaying]) VBActivateAudioSession();
     } @catch (__unused id e) {}
 }
 
-/* Real pause/end: stop keeping alive so we don't fight the user. */
+/* If user pauses while app is active, respect it. */
 - (void)pause {
     UIApplication *app = [UIApplication sharedApplication];
     BOOL active = (app && app.applicationState == UIApplicationStateActive);
-    if (gKeepPlayingInBackground && !active) {
-        /* System/background pause while keeping audio alive: ignore and resume. */
-        VBResumeIfNeeded(self);
-        return;
-    }
     if (active) {
         gKeepPlayingInBackground = NO;
         VBEndBackgroundTask();

@@ -19,7 +19,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             build-essential clang lld git curl unzip rsync file perl python3 \
-            libclang-dev libz3-dev zlib1g-dev libtinfo6
+            libclang-dev libz3-dev zlib1g-dev libtinfo6 dpkg-dev
 
       - name: Install Theos
         run: |
@@ -27,6 +27,7 @@ jobs:
           git clone --depth=1 https://github.com/theos/theos.git "$GITHUB_WORKSPACE/theos"
           git clone --depth=1 https://github.com/theos/headers.git "$GITHUB_WORKSPACE/theos/include/iphone" || true
           git clone --depth=1 https://github.com/theos/sdks.git "$GITHUB_WORKSPACE/theos-sdks"
+          git clone --depth=1 https://github.com/theos/dm.pl.git "$GITHUB_WORKSPACE/theos/vendor/dm.pl" || true
 
       - name: Select iOS 7/8 SDK
         run: |
