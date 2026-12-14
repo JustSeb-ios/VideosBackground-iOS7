@@ -1,4 +1,4 @@
-﻿Package: com.sebas.videosbg
+Package: com.sebas.videosbg
 Name: VideosBackground
 Depends: mobilesubstrate, firmware (>= 7.0)
 Architecture: iphoneos-arm
